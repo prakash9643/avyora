@@ -16,6 +16,7 @@ import BlogPage from "./components/blog/BlogPage";
 import BlogPostPage from "./components/blog/BlogPostPage";
 import LoginPage from "./components/auth/LoginPage";
 import RegisterPage from "./components/auth/RegisterPage";
+import CustomerAccountCallbackPage from "./components/auth/CustomerAccountCallbackPage";
 import CartPage from "./components/shop/CartPage";
 import CheckoutPage from "./components/shop/CheckoutPage";
 import OrderSuccessPage from "./components/shop/OrderSuccessPage";
@@ -74,6 +75,10 @@ function MainLayout() {
 					<Route path="/blog/:slug" element={<BlogPostPage />} />
 					<Route path="/login" element={<LoginPage />} />
 					<Route path="/register" element={<RegisterPage />} />
+					<Route
+						path="/account/callback"
+						element={<CustomerAccountCallbackPage />}
+					/>
 					<Route path="/cart" element={<CartPage />} />
 					<Route path="/checkout" element={<CheckoutPage />} />
 					<Route path="/order-success" element={<OrderSuccessPage />} />

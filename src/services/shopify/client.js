@@ -25,9 +25,9 @@ function getShopifyConfig() {
 	const normalizedDomain = domain
 		.replace(/^https?:\/\//i, "")
 		.replace(/\/+$/, "");
-	if (!/^[a-z0-9.-]+$/i.test(normalizedDomain)) {
+	if (!/^[a-z0-9-]+\.myshopify\.com$/i.test(normalizedDomain)) {
 		throw new ShopifyError(
-			"VITE_SHOPIFY_STORE_DOMAIN must be a hostname without a path.",
+			"VITE_SHOPIFY_STORE_DOMAIN must be the permanent Shopify *.myshopify.com hostname, not a checkout or custom domain.",
 			"SHOPIFY_INVALID_DOMAIN",
 		);
 	}
@@ -41,7 +41,7 @@ function getShopifyConfig() {
 	return { domain: normalizedDomain, accessToken, apiVersion };
 }
 
-export async function shopifyRequest(query, variables = {}, options = {}) {
+export async function shopifyRequest(query, variables = {}) {
 	const config = getShopifyConfig();
 	const controller = new AbortController();
 	const timeoutId = window.setTimeout(
@@ -57,12 +57,6 @@ export async function shopifyRequest(query, variables = {}, options = {}) {
 				headers: {
 					"Content-Type": "application/json",
 					"X-Shopify-Storefront-Access-Token": config.accessToken,
-					...(options.customerAccessToken
-						? {
-								"Shopify-Storefront-Customer-Access-Token":
-									options.customerAccessToken,
-							}
-						: {}),
 				},
 				body: JSON.stringify({ query, variables }),
 				signal: controller.signal,

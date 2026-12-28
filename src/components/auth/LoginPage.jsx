@@ -29,8 +29,12 @@ export default function LoginPage() {
 		e.preventDefault();
 		setError("");
 
-		if (!email.trim() || !password.trim()) {
-			setError("Please enter both your email and password.");
+		if (!email.trim() || (isAdminLogin && !password.trim())) {
+			setError(
+				isAdminLogin
+					? "Please enter both your email and password."
+					: "Please enter your email address.",
+			);
 			return;
 		}
 
@@ -39,7 +43,7 @@ export default function LoginPage() {
 			return;
 		}
 
-		if (password.length < 6) {
+		if (isAdminLogin && password.length < 6) {
 			setError("Password must be at least 6 characters.");
 			return;
 		}
@@ -48,10 +52,10 @@ export default function LoginPage() {
 			setLoading(true);
 			if (isAdminLogin) {
 				await loginLegacy(email, password);
+				navigate(redirectPath);
 			} else {
-				await login(email, password);
+				await login(email, redirectPath);
 			}
-			navigate(redirectPath);
 		} catch (err) {
 			setError(
 				err.message ||
@@ -62,9 +66,24 @@ export default function LoginPage() {
 		}
 	};
 
-	const handleForgotPassword = () => {
+	const handleForgotPassword = async () => {
 		setError("");
 		setNotice("");
+		if (!isAdminLogin) {
+			if (!email.trim()) {
+				setError("Enter the email address linked to your account.");
+				return;
+			}
+			try {
+				setRecoveryLoading(true);
+				await recoverPassword(email);
+			} catch (err) {
+				setError(err.message || "Unable to open Shopify account recovery.");
+			} finally {
+				setRecoveryLoading(false);
+			}
+			return;
+		}
 		setRecoveryStep("request");
 	};
 
@@ -165,7 +184,7 @@ export default function LoginPage() {
 									? "Access your bespoke herbal formulations and orders."
 									: isAdminLogin
 										? "We'll send a one-time code to the WhatsApp number saved on your account."
-										: "We'll send a password reset link to the email address on your Shopify account."}
+										: "Continue with Shopify's secure customer account sign-in."}
 							</p>
 						</div>
 
@@ -205,7 +224,7 @@ export default function LoginPage() {
 								</div>
 							</div>
 
-							{recoveryStep === "login" && (
+							{recoveryStep === "login" && isAdminLogin && (
 								<>
 									{/* Password input */}
 									<div>
@@ -259,6 +278,16 @@ export default function LoginPage() {
 										</label>
 									</div>
 								</>
+							)}
+
+							{recoveryStep === "login" && !isAdminLogin && (
+								<button
+									type="button"
+									onClick={handleForgotPassword}
+									className="text-xs text-brand transition-colors hover:text-brand-dark"
+								>
+									Already have an account? Continue or recover access with Shopify
+								</button>
 							)}
 
 							{recoveryStep === "reset" && (
@@ -329,7 +358,11 @@ export default function LoginPage() {
 									</span>
 								) : (
 									<>
-										<span>Sign In to Account</span>
+										<span>
+											{isAdminLogin
+												? "Sign In to Account"
+												: "Continue Securely"}
+										</span>
 										<ArrowRight className="h-4 w-4" />
 									</>
 								)}

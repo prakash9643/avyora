@@ -80,7 +80,8 @@ export function matchProduct(itemProduct, target) {
 
 export function CartProvider({ children }) {
 	const { products } = useProducts();
-	const { shopifyCustomerAccessToken } = useAuth();
+	const { user, authType } = useAuth();
+	const customerEmail = authType === "customer-account" ? user?.email : null;
 	const [cart, setCart] = useState(null);
 	const [isCartOpen, setIsCartOpen] = useState(false);
 	const [selectedProduct, setSelectedProduct] = useState(null);
@@ -154,11 +155,11 @@ export function CartProvider({ children }) {
 	}, []);
 
 	useEffect(() => {
-		if (!cart?.id || !shopifyCustomerAccessToken) return;
+		if (!cart?.id || !customerEmail) return;
 		enqueue(async () => {
 			try {
 				const updatedCart = await cartService.updateBuyerIdentity(cart.id, {
-					customerAccessToken: shopifyCustomerAccessToken,
+					email: customerEmail,
 				});
 				cartRef.current = updatedCart;
 				setCart(updatedCart);
@@ -168,7 +169,7 @@ export function CartProvider({ children }) {
 				console.error("Could not attach the customer to the Shopify cart:", error);
 			}
 		});
-	}, [cart?.id, enqueue, shopifyCustomerAccessToken]);
+	}, [cart?.id, customerEmail, enqueue]);
 
 	const cartItems = useMemo(
 		() =>
@@ -219,8 +220,8 @@ export function CartProvider({ children }) {
 					merchandiseId: selectedVariantId,
 					quantity: safeQuantity,
 				};
-				const buyerIdentity = shopifyCustomerAccessToken
-					? { customerAccessToken: shopifyCustomerAccessToken }
+				const buyerIdentity = customerEmail
+					? { email: customerEmail }
 					: undefined;
 				const activeCartId = cartRef.current?.id;
 				const updatedCart = activeCartId
@@ -234,7 +235,7 @@ export function CartProvider({ children }) {
 				return updatedCart;
 			});
 		},
-		[runCartOperation, shopifyCustomerAccessToken],
+		[customerEmail, runCartOperation],
 	);
 
 	const removeFromCart = useCallback(
@@ -306,12 +307,10 @@ export function CartProvider({ children }) {
 				if (!activeCartId) throw new Error("Your Shopify cart is unavailable.");
 				return cartService.updateBuyerIdentity(activeCartId, {
 					...buyerIdentity,
-					...(shopifyCustomerAccessToken
-						? { customerAccessToken: shopifyCustomerAccessToken }
-						: {}),
+					...(customerEmail ? { email: customerEmail } : {}),
 				});
 			}),
-		[runCartOperation, shopifyCustomerAccessToken],
+		[customerEmail, runCartOperation],
 	);
 
 	const updateCartAttributes = useCallback(

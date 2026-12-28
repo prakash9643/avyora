@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "../../context/useAuth";
 import { orderApi } from "../../services/api";
-import { customerService } from "../../services/shopify/customerService";
+import { customerAccountService } from "../../services/shopify/customerAccountService";
 
 const STATUS_CONFIG = {
 	pending: {
@@ -156,7 +156,7 @@ function mapShopifyOrder(order) {
 				title: item.title,
 				quantity,
 				price: quantity ? lineTotal / quantity : lineTotal,
-				image: item.variant?.image?.url || "",
+				image: item.image?.url || "",
 			};
 		}),
 	};
@@ -166,8 +166,9 @@ export default function OrdersPage() {
 	const {
 		user,
 		isAuthenticated,
+		loading: authLoading,
 		authType,
-		shopifyCustomerAccessToken,
+		customerAccountSession,
 	} = useAuth();
 	const { orderId: routeOrderId } = useParams();
 	const [searchParams] = useSearchParams();
@@ -212,13 +213,13 @@ export default function OrdersPage() {
 
 	// Fetch customer's orders if authenticated
 	const fetchMyOrders = useCallback(async () => {
-		if (!isAuthenticated) return;
+		if (!isAuthenticated || authLoading) return;
 		setIsLoadingOrders(true);
 		setOrdersError("");
 		try {
 			const list =
-				authType === "shopify"
-					? (await customerService.getOrders(shopifyCustomerAccessToken)).map(
+				authType === "customer-account"
+					? (await customerAccountService.getOrders(customerAccountSession)).map(
 							mapShopifyOrder,
 						)
 					: (await orderApi.getMyOrders()).data?.data || [];
@@ -248,10 +249,11 @@ export default function OrdersPage() {
 		}
 	}, [
 		authType,
+		authLoading,
+		customerAccountSession,
 		isAuthenticated,
 		queryOrderId,
 		routeOrderId,
-		shopifyCustomerAccessToken,
 	]);
 
 	useEffect(() => {

@@ -1,6 +1,11 @@
 import { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { authApi } from "../services/api";
-import { customerService } from "../services/shopify/customerService";
+import {
+	customerAccountService,
+	clearCustomerAccountSession,
+	persistCustomerAccountSession,
+	readCustomerAccountSession,
+} from "../services/shopify/customerAccountService";
 import {
 	saveEncryptedItem,
 	getEncryptedItem,
@@ -8,83 +13,46 @@ import {
 	AUTH_STORAGE_KEY,
 } from "../utils/storage";
 
-const SHOPIFY_CUSTOMER_SESSION_KEY = "avyora_shopify_customer_session";
-
 export const AuthContext = createContext(null);
 
-function readCustomerSession() {
+function removeLegacyShopifyCustomerSession() {
 	try {
-		const raw = sessionStorage.getItem(SHOPIFY_CUSTOMER_SESSION_KEY);
-		return raw ? JSON.parse(raw) : null;
+		sessionStorage.removeItem("avyora_shopify_customer_session");
 	} catch (error) {
-		console.error("Could not read the Shopify customer session:", error);
-		return null;
+		console.error("Could not remove the old Shopify customer session:", error);
 	}
 }
 
-function getCustomerProfile(customer) {
-	const address = customer.defaultAddress;
-	return {
-		...customer,
-		name:
-			customer.displayName ||
-			[customer.firstName, customer.lastName].filter(Boolean).join(" "),
-		shippingAddress: address
-			? {
-					addressLine1: address.address1,
-					addressLine2: address.address2,
-					city: address.city,
-					state: address.province,
-					pinCode: address.zip,
-					country: address.country,
-				}
-			: null,
-	};
-}
-
-function persistCustomerSession(session) {
-	try {
-		sessionStorage.setItem(
-			SHOPIFY_CUSTOMER_SESSION_KEY,
-			JSON.stringify(session),
-		);
-	} catch (error) {
-		console.error("Could not save the Shopify customer session:", error);
-	}
-}
-
-function clearCustomerSession() {
-	try {
-		sessionStorage.removeItem(SHOPIFY_CUSTOMER_SESSION_KEY);
-	} catch (error) {
-		console.error("Could not clear the Shopify customer session:", error);
-	}
-}
+removeLegacyShopifyCustomerSession();
 
 export function AuthProvider({ children }) {
 	const initialLegacySession = getEncryptedItem(AUTH_STORAGE_KEY);
-	const initialShopifySession = readCustomerSession();
+	const initialCustomerSession = readCustomerAccountSession();
 	const initialSession =
 		initialLegacySession?.token
 			? { type: "legacy", ...initialLegacySession }
-			: initialShopifySession?.accessToken
+			: initialCustomerSession?.accessToken
 				? {
-						type: "shopify",
-						token: initialShopifySession.accessToken,
-						user: initialShopifySession.user,
+						type: "customer-account",
+						token: initialCustomerSession.accessToken,
+						user: initialCustomerSession.user,
 					}
 				: { type: null, token: null, user: null };
 
 	const [authType, setAuthType] = useState(initialSession.type);
 	const [user, setUser] = useState(initialSession.user || null);
 	const [token, setToken] = useState(initialSession.token || null);
+	const [customerAccountSession, setCustomerAccountSession] = useState(
+		initialCustomerSession,
+	);
 	const [loading, setLoading] = useState(true);
 
 	const persistLegacySession = useCallback((newToken, newUser) => {
 		setAuthType(newToken ? "legacy" : null);
 		setToken(newToken);
 		setUser(newUser);
-		clearCustomerSession();
+		setCustomerAccountSession(null);
+		clearCustomerAccountSession();
 		if (newToken && newUser) {
 			saveEncryptedItem(AUTH_STORAGE_KEY, { token: newToken, user: newUser });
 		} else {
@@ -92,27 +60,26 @@ export function AuthProvider({ children }) {
 		}
 	}, []);
 
-	const persistShopifySession = useCallback((newToken, expiresAt, newUser) => {
-		setAuthType("shopify");
-		setToken(newToken);
-		setUser(newUser);
+	const persistCustomerSession = useCallback((session) => {
+		setAuthType("customer-account");
+		setToken(session.accessToken);
+		setUser(session.user);
+		setCustomerAccountSession(session);
 		removeEncryptedItem(AUTH_STORAGE_KEY);
-		persistCustomerSession({
-			accessToken: newToken,
-			expiresAt,
-			user: newUser,
-		});
+		persistCustomerAccountSession(session);
 	}, []);
 
 	const logout = useCallback(() => {
-		if (authType === "shopify" && token) {
-			customerService.logout(token).catch((error) => {
-				console.error("Shopify customer sign-out request failed:", error);
-			});
-			clearCustomerSession();
+		if (authType === "customer-account" && token) {
+			const session = readCustomerAccountSession();
+			clearCustomerAccountSession();
+			setCustomerAccountSession(null);
 			setAuthType(null);
 			setToken(null);
 			setUser(null);
+			customerAccountService.logout(session).catch((error) => {
+				console.error("Shopify customer account sign-out failed:", error);
+			});
 			return;
 		}
 		persistLegacySession(null, null);
@@ -138,27 +105,33 @@ export function AuthProvider({ children }) {
 				return updatedUser;
 			}
 
-			if (authType === "shopify") {
-				const session = readCustomerSession();
+			if (authType === "customer-account") {
+				let session = readCustomerAccountSession();
 				if (!session?.accessToken || !session.expiresAt) {
-					logout();
+					clearCustomerAccountSession();
+					setCustomerAccountSession(null);
+					setAuthType(null);
+					setToken(null);
+					setUser(null);
 					return null;
 				}
 				if (new Date(session.expiresAt).getTime() <= Date.now()) {
-					logout();
-					return null;
+					session = await customerAccountService.renewSession(session);
 				}
-				const customer = await customerService.getCustomer(session.accessToken);
-				const updatedUser = getCustomerProfile(customer);
+				const updatedUser = await customerAccountService.getCustomer(session);
+				session = { ...session, user: updatedUser };
+				setCustomerAccountSession(session);
 				setUser(updatedUser);
-				persistCustomerSession({ ...session, user: updatedUser });
+				persistCustomerAccountSession(session);
+				setToken(session.accessToken);
 				return updatedUser;
 			}
 			return null;
 		} catch (error) {
 			console.error("Session verification failed:", error);
-			if (authType === "shopify") {
-				clearCustomerSession();
+			if (authType === "customer-account") {
+				clearCustomerAccountSession();
+				setCustomerAccountSession(null);
 				setAuthType(null);
 				setToken(null);
 				setUser(null);
@@ -169,7 +142,7 @@ export function AuthProvider({ children }) {
 		} finally {
 			setLoading(false);
 		}
-	}, [authType, logout, persistLegacySession]);
+	}, [authType, persistLegacySession]);
 
 	useEffect(() => {
 		if (authType) {
@@ -188,28 +161,21 @@ export function AuthProvider({ children }) {
 	}, [authType, persistLegacySession, refreshUser]);
 
 	const login = useCallback(
-		async (email, password) => {
-			const credentials = await customerService.login(
-				email.trim().toLowerCase(),
-				password,
-			);
-			const customer = await customerService.getCustomer(
-				credentials.accessToken,
-			);
-			const customerUser = getCustomerProfile(customer);
-			persistShopifySession(
-				credentials.accessToken,
-				credentials.expiresAt,
-				customerUser,
-			);
-			return {
-				success: true,
-				user: customerUser,
-				token: credentials.accessToken,
-				message: "Login successful",
-			};
+		(email, returnTo = "/") =>
+			customerAccountService.startAuthentication({
+				email: email.trim().toLowerCase(),
+				returnTo,
+			}),
+		[],
+	);
+
+	const completeCustomerLogin = useCallback(
+		async (search) => {
+			const result = await customerAccountService.completeAuthentication(search);
+			persistCustomerSession(result.session);
+			return result.returnTo;
 		},
-		[persistShopifySession],
+		[persistCustomerSession],
 	);
 
 	const loginLegacy = useCallback(
@@ -243,46 +209,19 @@ export function AuthProvider({ children }) {
 	);
 
 	const register = useCallback(
-		async ({
-			name,
-			firstName,
-			lastName,
-			email,
-			phone,
-			password,
-			acceptsMarketing = false,
-		}) => {
-			const nameParts = name?.trim().split(/\s+/) || [];
-			const resolvedFirstName = firstName || nameParts[0] || "";
-			const resolvedLastName = lastName || nameParts.slice(1).join(" ");
-			const phoneDigits = phone?.replace(/\D/g, "") || "";
-			const formattedPhone =
-				phone?.trim().startsWith("+")
-					? `+${phone.replace(/\D/g, "")}`
-					: phoneDigits.length === 10
-						? `+91${phoneDigits}`
-						: undefined;
-			const customer = await customerService.register({
-				firstName: resolvedFirstName,
-				...(resolvedLastName ? { lastName: resolvedLastName } : {}),
+		async ({ email, returnTo = "/orders" }) => {
+			await customerAccountService.startAuthentication({
 				email: email.trim().toLowerCase(),
-				password,
-				...(formattedPhone ? { phone: formattedPhone } : {}),
-				acceptsMarketing,
+				returnTo,
 			});
-			const loginResult = await login(email, password);
-			return {
-				success: true,
-				message: "Registration successful",
-				user: loginResult.user || customer,
-			};
 		},
-		[login],
+		[],
 	);
 
-	const recoverPassword = useCallback((email) => {
-		return customerService.recover(email.trim().toLowerCase());
-	}, []);
+	const recoverPassword = useCallback(
+		(email) => login(email, "/orders"),
+		[login],
+	);
 
 	const isAuthenticated = Boolean(user && token);
 	const isAdmin = Boolean(
@@ -297,8 +236,8 @@ export function AuthProvider({ children }) {
 				user,
 				token,
 				authType,
-				shopifyCustomerAccessToken:
-					authType === "shopify" ? token : null,
+				customerAccountSession:
+					authType === "customer-account" ? customerAccountSession : null,
 				loading,
 				isAuthenticated,
 				isAdmin,
@@ -306,6 +245,7 @@ export function AuthProvider({ children }) {
 				loginLegacy,
 				register,
 				recoverPassword,
+				completeCustomerLogin,
 				logout,
 				refreshUser,
 			}}

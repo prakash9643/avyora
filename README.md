@@ -19,31 +19,35 @@ Useful scripts:
 
 1. Create a Shopify storefront and publish the products and collections that should appear in Avyora.
 2. In Shopify Admin, open **Sales channels** and add/open **Headless**. Create a storefront for this site and use that storefront's public Storefront API token. Grant the product listing and customer scopes listed below. Do not use an Admin API token or private Storefront token in this frontend.
-3. Enable **legacy customer accounts** in Shopify if shoppers should use the existing email/password registration and login screens. Shopify's legacy customer mutations do not support the newer customer-account system.
-4. Copy `.env.example` to `.env.local` and set:
+3. In Shopify Admin, enable **Customer accounts** under **Settings → Customer accounts**. In the Headless storefront's **Customer Account API → Manage** settings, choose a **Public client** and grant `customer_read_customers` and `customer_read_orders`.
+4. Add the exact OAuth callback `https://www.avyoranatural.com/account/callback`, JavaScript origin `https://www.avyoranatural.com`, and logout URL `https://www.avyoranatural.com` to that client. Add the exact HTTPS ngrok callback URL to the callback list when testing locally.
+5. Copy `.env.example` to `.env.local` and set:
 
    ```dotenv
-   VITE_SHOPIFY_STORE_DOMAIN=your-store.myshopify.com
+   VITE_SHOPIFY_STORE_DOMAIN=qse5jr-js.myshopify.com
    VITE_SHOPIFY_STOREFRONT_ACCESS_TOKEN=your-public-storefront-token
+   VITE_SHOPIFY_CUSTOMER_ACCOUNT_CLIENT_ID=your-public-customer-account-client-id
+   VITE_SHOPIFY_CUSTOMER_ACCOUNT_REDIRECT_URI=https://your-registered-ngrok-domain.ngrok-free.app/account/callback
    VITE_SHOPIFY_API_VERSION=2026-10
    ```
 
-   Vite exposes `VITE_` values to browser code. The Storefront token is intended for public Storefront API use; never put Admin API credentials or private tokens in these variables.
-5. Restart the Vite server after changing environment variables.
+   The permanent Shopify domain `qse5jr-js.myshopify.com` is verified by its Shopify DNS CNAME and the store's Shopify Customer Account discovery endpoints. Do not set `VITE_SHOPIFY_STORE_DOMAIN` to `checkout.avyoranatural.com` or another checkout/custom domain.
+6. Replace the sample ngrok URL with the exact HTTPS callback registered in Shopify. Open the local storefront through that same ngrok origin (not `localhost`) so the OAuth state and PKCE verifier remain available in session storage. Shopify doesn't allow localhost/HTTP callback URLs.
+7. In Vercel Production, set `VITE_SHOPIFY_CUSTOMER_ACCOUNT_REDIRECT_URI` to exactly `https://www.avyoranatural.com/account/callback`; register that exact callback in Shopify. For Preview, register and set the matching preview-host callback separately. Restart Vite after local environment changes, and redeploy Vercel after deployment variable changes.
 
 Set `VITE_API_URL` in the same file to the existing backend's deployed API URL. That backend continues to serve staff/admin, guest tracking, and other non-Shopify application features.
 
-The Storefront API client defaults to API version `2026-10`; `VITE_SHOPIFY_API_VERSION` makes the version explicit and can be changed when the integration is upgraded.
+Vite includes every `VITE_` value in the browser bundle. The Storefront access token must be a **public** Storefront API token. The Customer Account client ID is public by design; authentication uses OAuth authorization-code flow with PKCE. Never put an Admin API token, private Storefront token, OAuth client secret, or other server credential in a `VITE_` variable. This app does not need a private Shopify token or an external CORS proxy.
+
+The Storefront API client defaults to API version `2026-10`; set `VITE_SHOPIFY_API_VERSION` to pin it. Customer Account API and OAuth endpoints are discovered from Shopify's `/.well-known` endpoints instead of hardcoding account subdomains.
 
 ### Storefront API access
 
-Enable the least-privilege scopes required by the configured storefront:
+Enable the least-privilege public Storefront API access required by the configured storefront:
 
 - `unauthenticated_read_product_listings` for products and collections.
-- `unauthenticated_read_customers` for customer profile and order-history queries.
-- `unauthenticated_write_customers` for legacy customer registration, login, and password recovery.
 
-Shopify can change API access policies. Confirm that these scopes and legacy customer operations are available for the store and API version before deploying.
+Shopify Customer Account API permissions are configured separately on the Headless storefront client. Shopper login, account creation, and account recovery are handled by Shopify's hosted customer account flow; customer profile and order-history queries use OAuth bearer tokens. Cart lines, discounts, variants, and Shopify-hosted checkout continue using the public Storefront API token.
 
 ### Adding and publishing products in Shopify Admin
 
@@ -67,9 +71,9 @@ After you add, update, or unpublish a product, it is fetched on initial load, ch
 
 - Product and collection data, variant availability, pricing, cart lines and totals, discounts, and checkout URLs are read from Shopify. Product imagery and other curated presentation metadata can still be supplied by the existing frontend where available.
 - Checkout is completed on Shopify's hosted checkout. Payment processing, tax, shipping, inventory, and order creation are controlled by Shopify.
-- Authenticated shopper order history uses the Shopify customer account API. Shopify's Storefront API does not provide the legacy app's guest order lookup or order-cancellation mutation; unauthenticated tracking and staff/admin order tools therefore remain on the existing backend.
+- Authenticated shopper sign-in, profile, and order history use Shopify's Customer Account API with OAuth/PKCE. Shopify's Storefront API does not provide the legacy app's guest order lookup or order-cancellation mutation; unauthenticated tracking and staff/admin order tools therefore remain on the existing backend.
 - Staff/admin authentication and non-commerce application services continue using the existing backend.
-- Customer login and order history require a Shopify Storefront customer access token, and the login/registration operations currently target legacy customer accounts only.
+- Shopper access/refresh tokens are held in the browser tab's session storage as required for a public OAuth client; no Shopify Admin or private Storefront token is sent to the browser. Shopify-hosted account pages handle sign-in, registration, and recovery.
 - The Storefront Cart API's `checkoutUrl` sends customers to Shopify-hosted checkout, where Shopify handles contact details, shipping, taxes, discounts, payment, and order confirmation. The Cart API does not provide a custom post-payment return URL, so Shopify does not automatically redirect to the app's legacy `/order-success` page; Shopify order details also aren't synchronized with the existing guest tracking/admin data.
 - The existing ₹999 free-shipping progress indicator is presentation-only. Shopify checkout remains authoritative for shipping rates. Several product/cart screens also retain the existing INR-oriented price presentation.
 
