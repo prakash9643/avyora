@@ -192,16 +192,30 @@ async function requestToken(endpoint, params) {
 				`Shopify account authentication failed with HTTP ${response.status}.`,
 		);
 	}
-	if (!result.access_token || !result.expires_in) {
+	const expiresIn = Number(result.expires_in);
+	if (
+		typeof result.access_token !== "string" ||
+		!result.access_token.trim() ||
+		!Number.isFinite(expiresIn) ||
+		expiresIn <= 0
+	) {
 		throw new Error("Shopify did not return a valid customer account session.");
 	}
 	return result;
 }
 
+function formatCustomerAccessToken(accessToken) {
+	if (typeof accessToken !== "string" || !accessToken.trim()) {
+		throw new Error("Shopify did not return a customer access token.");
+	}
+	const token = accessToken.trim();
+	return token.startsWith("shcat_") ? token : `shcat_${token}`;
+}
+
 function storeSession(tokenResponse, previousSession = {}) {
 	return {
 		...previousSession,
-		accessToken: tokenResponse.access_token,
+		accessToken: formatCustomerAccessToken(tokenResponse.access_token),
 		refreshToken: tokenResponse.refresh_token || previousSession.refreshToken,
 		idToken: tokenResponse.id_token || previousSession.idToken,
 		expiresAt: Date.now() + Number(tokenResponse.expires_in) * 1000,
@@ -235,6 +249,34 @@ function validateIdTokenNonce(token, expectedNonce) {
 	}
 }
 
+async function renewSession(session) {
+	if (!session.refreshToken) {
+		throw new Error("Your Shopify customer session expired. Please sign in again.");
+	}
+	const { clientId } = getConfig();
+	const configuration = await discover();
+	const tokenResponse = await requestToken(configuration.token_endpoint, {
+		grant_type: "refresh_token",
+		client_id: clientId,
+		refresh_token: session.refreshToken,
+	});
+	return storeSession(tokenResponse, session);
+}
+
+function expireCustomerSession() {
+	clearCustomerAccountSession();
+	window.dispatchEvent(new Event("avyora:customer-account-unauthorized"));
+}
+
+async function renewSessionForAccountRequest(session) {
+	try {
+		return await renewSession(session);
+	} catch (error) {
+		expireCustomerSession();
+		throw error;
+	}
+}
+
 async function accountRequest(session, query, variables = {}) {
 	const { domain } = getConfig();
 	const configuration = await fetch(
@@ -247,14 +289,41 @@ async function accountRequest(session, query, variables = {}) {
 	}
 	const { graphql_api: endpoint } = await configuration.json();
 	const apiEndpoint = validateShopifyEndpoint(endpoint);
-	const response = await fetch(apiEndpoint, {
-		method: "POST",
-		headers: {
-			"Content-Type": "application/json",
-			Authorization: `Bearer ${session.accessToken}`,
-		},
-		body: JSON.stringify({ query, variables }),
-	});
+	let activeSession = session;
+	if (
+		!Number.isFinite(Number(activeSession.expiresAt)) ||
+		Number(activeSession.expiresAt) <= Date.now() + 60_000
+	) {
+		activeSession = await renewSessionForAccountRequest(activeSession);
+		persistCustomerAccountSession({
+			...activeSession,
+			user: session.user,
+		});
+	}
+
+	const sendRequest = (accessToken) =>
+		fetch(apiEndpoint, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				Authorization: formatCustomerAccessToken(accessToken),
+			},
+			body: JSON.stringify({ query, variables }),
+		});
+
+	let response = await sendRequest(activeSession.accessToken);
+	if (response.status === 401) {
+		activeSession = await renewSessionForAccountRequest(activeSession);
+		persistCustomerAccountSession({
+			...activeSession,
+			user: session.user,
+		});
+		response = await sendRequest(activeSession.accessToken);
+	}
+	if (response.status === 401) {
+		expireCustomerSession();
+		throw new Error("Your Shopify customer session expired. Please sign in again.");
+	}
 	const result = await response.json();
 	if (!response.ok) {
 		throw new Error(`Shopify customer API failed with HTTP ${response.status}.`);
@@ -268,7 +337,7 @@ async function accountRequest(session, query, variables = {}) {
 	if (!result.data) {
 		throw new Error("Shopify returned an empty customer API response.");
 	}
-	return result.data;
+	return { data: result.data, session: activeSession };
 }
 
 export const customerAccountService = {
@@ -340,62 +409,60 @@ export const customerAccountService = {
 
 		const session = storeSession(tokenResponse);
 		// The Shopify Customer Account API validates the access token before this session is accepted.
-		const customer = await customerAccountService.getCustomer(session);
-		return { session: { ...session, user: customer }, returnTo };
+		const { customer, session: activeSession } =
+			await customerAccountService.getCustomer(session);
+		return { session: { ...activeSession, user: customer }, returnTo };
 	},
 
-	renewSession: async (session) => {
-		if (!session.refreshToken) {
-			throw new Error("Your Shopify customer session expired. Please sign in again.");
-		}
-		const { clientId } = getConfig();
-		const configuration = await discover();
-		const tokenResponse = await requestToken(configuration.token_endpoint, {
-			grant_type: "refresh_token",
-			client_id: clientId,
-			refresh_token: session.refreshToken,
-		});
-		return storeSession(tokenResponse, session);
-	},
+	renewSession,
 
 	getCustomer: async (session) => {
-		const data = await accountRequest(session, CUSTOMER_QUERY);
+		const { data, session: activeSession } = await accountRequest(
+			session,
+			CUSTOMER_QUERY,
+		);
 		const customer = data.customer;
 		if (!customer) throw new Error("Shopify did not return the signed-in customer.");
 		const address = customer.defaultAddress;
 		return {
-			...customer,
-			email: customer.emailAddress?.emailAddress || "",
-			phone: customer.phoneNumber?.phoneNumber || "",
-			name:
-				customer.displayName ||
-				[customer.firstName, customer.lastName].filter(Boolean).join(" "),
-			defaultAddress: address
-				? { ...address, phone: address.phoneNumber }
-				: null,
-			shippingAddress: address
-				? {
-						addressLine1: address.address1,
-						addressLine2: address.address2,
-						city: address.city,
-						state: address.province,
-						pinCode: address.zip,
-						country: address.country,
-						phone: address.phoneNumber,
-					}
-				: null,
+			customer: {
+				...customer,
+				email: customer.emailAddress?.emailAddress || "",
+				phone: customer.phoneNumber?.phoneNumber || "",
+				name:
+					customer.displayName ||
+					[customer.firstName, customer.lastName].filter(Boolean).join(" "),
+				defaultAddress: address
+					? { ...address, phone: address.phoneNumber }
+					: null,
+				shippingAddress: address
+					? {
+							addressLine1: address.address1,
+							addressLine2: address.address2,
+							city: address.city,
+							state: address.province,
+							pinCode: address.zip,
+							country: address.country,
+							phone: address.phoneNumber,
+						}
+					: null,
+			},
+			session: activeSession,
 		};
 	},
 
 	getOrders: async (session) => {
 		const orders = [];
+		let activeSession = session;
 		let after = null;
 		let hasNextPage = true;
 		while (hasNextPage) {
-			const data = await accountRequest(session, CUSTOMER_ORDERS_QUERY, {
-				first: 50,
-				after,
-			});
+			const { data, session: refreshedSession } = await accountRequest(
+				activeSession,
+				CUSTOMER_ORDERS_QUERY,
+				{ first: 50, after },
+			);
+			activeSession = refreshedSession;
 			const connection = data.customer?.orders;
 			if (!connection) {
 				throw new Error("Shopify did not return the customer order history.");

@@ -118,8 +118,9 @@ export function AuthProvider({ children }) {
 				if (new Date(session.expiresAt).getTime() <= Date.now()) {
 					session = await customerAccountService.renewSession(session);
 				}
-				const updatedUser = await customerAccountService.getCustomer(session);
-				session = { ...session, user: updatedUser };
+				const { customer: updatedUser, session: refreshedSession } =
+					await customerAccountService.getCustomer(session);
+				session = { ...refreshedSession, user: updatedUser };
 				setCustomerAccountSession(session);
 				setUser(updatedUser);
 				persistCustomerAccountSession(session);
@@ -154,9 +155,24 @@ export function AuthProvider({ children }) {
 		const handleUnauthorized = () => {
 			if (authType === "legacy") persistLegacySession(null, null);
 		};
+		const handleCustomerAccountUnauthorized = () => {
+			clearCustomerAccountSession();
+			setCustomerAccountSession(null);
+			setAuthType(null);
+			setToken(null);
+			setUser(null);
+		};
 		window.addEventListener("avyora:unauthorized", handleUnauthorized);
+		window.addEventListener(
+			"avyora:customer-account-unauthorized",
+			handleCustomerAccountUnauthorized,
+		);
 		return () => {
 			window.removeEventListener("avyora:unauthorized", handleUnauthorized);
+			window.removeEventListener(
+				"avyora:customer-account-unauthorized",
+				handleCustomerAccountUnauthorized,
+			);
 		};
 	}, [authType, persistLegacySession, refreshUser]);
 
