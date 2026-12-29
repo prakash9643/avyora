@@ -102,6 +102,105 @@ export default function Footer() {
 									www.avyoranatural.com
 								</a>
 							</p>
+							<div className="pt-3">
+								<p className="text-xs font-semibold uppercase tracking-widest text-white/40">
+									Follow us
+								</p>
+								<div className="mt-3 flex items-center gap-3" aria-label="Social media">
+									<a
+									href="https://www.instagram.com/avyora_naturals/"
+									target="_blank"
+									rel="noopener noreferrer"
+									className="text-white hover:text-brand transition-colors"
+								>
+									<span
+										className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 text-white/80"
+										role="img"
+										aria-label="Instagram"
+										title="Instagram"
+									>
+										<svg
+											aria-hidden="true"
+											viewBox="0 0 24 24"
+											fill="none"
+											className="h-4 w-4"
+										>
+											<rect
+												x="3"
+												y="3"
+												width="18"
+												height="18"
+												rx="5"
+												stroke="currentColor"
+												strokeWidth="1.8"
+											/>
+											<circle
+												cx="12"
+												cy="12"
+												r="4"
+												stroke="currentColor"
+												strokeWidth="1.8"
+											/>
+											<circle cx="17.5" cy="6.5" r="1" fill="currentColor" />
+										</svg>
+									</span>
+									</a>
+									<a
+									href="https://www.facebook.com/people/Avyora/61593973651519/"
+									target="_blank"
+									rel="noopener noreferrer"
+									className="text-white hover:text-brand transition-colors"
+								>
+									<span
+										className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 text-white/80"
+										role="img"
+										aria-label="Facebook"
+										title="Facebook"
+									>
+										<svg
+											aria-hidden="true"
+											viewBox="0 0 24 24"
+											fill="currentColor"
+											className="h-4 w-4"
+										>
+											<path d="M13.36 21v-7.73h2.59l.39-3.01h-2.98V8.34c0-.87.24-1.46 1.49-1.46h1.59V4.18c-.28-.04-1.25-.12-2.38-.12-2.36 0-3.98 1.44-3.98 4.09v2.11H7.4v3.01h2.68V21h3.28Z" />
+										</svg>
+									</span>
+									
+								</a>
+									{/* <a
+									href="https://www.pinterest.com/avyora_naturals/"
+									target="_blank"
+									rel="noopener noreferrer"
+									className="text-white hover:text-brand transition-colors"
+								>
+									<span
+										className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 text-white/80"
+										role="img"
+										aria-label="Pinterest"
+										title="Pinterest"
+									>
+										<svg
+											aria-hidden="true"
+											viewBox="0 0 24 24"
+											fill="currentColor"
+											className="h-4 w-4"
+										>
+											<text
+												x="6"
+												y="19"
+												fontFamily="Georgia, serif"
+												fontSize="20"
+												fontStyle="italic"
+												fontWeight="bold"
+											>
+												P
+											</text>
+										</svg>
+									</span>
+									</a> */}
+								</div>
+							</div>
 						</div>
 					</div>
 
