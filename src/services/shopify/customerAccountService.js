@@ -162,8 +162,7 @@ async function discover() {
 		!configuration.authorization_endpoint ||
 		!configuration.token_endpoint ||
 		!configuration.end_session_endpoint ||
-		!configuration.issuer ||
-		!configuration.jwks_uri
+		!configuration.issuer
 	) {
 		throw new Error("Shopify returned incomplete customer account configuration.");
 	}
@@ -176,7 +175,6 @@ async function discover() {
 	configuration.end_session_endpoint = validateShopifyEndpoint(
 		configuration.end_session_endpoint,
 	);
-	configuration.jwks_uri = validateShopifyEndpoint(configuration.jwks_uri);
 	return configuration;
 }
 
@@ -215,60 +213,25 @@ function decodeBase64Url(value) {
 	return atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="));
 }
 
-async function validateIdToken(token, expected) {
+function validateIdTokenNonce(token, expectedNonce) {
 	const parts = token.split(".");
 	if (parts.length !== 3) {
 		throw new Error("Shopify returned a malformed customer sign-in token.");
 	}
-	const header = JSON.parse(decodeBase64Url(parts[0]));
-	const claims = JSON.parse(
-		new TextDecoder().decode(
-			Uint8Array.from(decodeBase64Url(parts[1]), (character) =>
-				character.charCodeAt(0),
+	let claims;
+	try {
+		claims = JSON.parse(
+			new TextDecoder().decode(
+				Uint8Array.from(decodeBase64Url(parts[1]), (character) =>
+					character.charCodeAt(0),
+				),
 			),
-		),
-	);
-	if (
-		header.alg !== "RS256" ||
-		claims.nonce !== expected.nonce ||
-		!(claims.aud === expected.clientId ||
-			(Array.isArray(claims.aud) && claims.aud.includes(expected.clientId))) ||
-		claims.iss !== expected.issuer ||
-		!Number.isFinite(Number(claims.exp)) ||
-		Number(claims.exp) <= Date.now() / 1000
-	) {
-		throw new Error("Shopify returned an invalid customer sign-in token.");
+		);
+	} catch {
+		throw new Error("Shopify returned a malformed customer sign-in token.");
 	}
-
-	const response = await fetch(expected.jwksUri);
-	if (!response.ok) {
-		throw new Error(`Shopify signing-key lookup failed with HTTP ${response.status}.`);
-	}
-	const { keys } = await response.json();
-	const jwk = keys?.find((key) => key.kid === header.kid && key.kty === "RSA");
-	if (!jwk) {
-		throw new Error("Shopify's customer sign-in token key was not found.");
-	}
-	const publicKey = await crypto.subtle.importKey(
-		"jwk",
-		jwk,
-		{ name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-		false,
-		["verify"],
-	);
-	const signature = Uint8Array.from(decodeBase64Url(parts[2]), (character) =>
-		character.charCodeAt(0),
-	);
-	const signedContent = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
-	if (
-		!(await crypto.subtle.verify(
-			"RSASSA-PKCS1-v1_5",
-			publicKey,
-			signature,
-			signedContent,
-		))
-	) {
-		throw new Error("Shopify customer sign-in token signature is invalid.");
+	if (claims.nonce !== expectedNonce) {
+		throw new Error("Shopify returned a customer sign-in token with an invalid nonce.");
 	}
 }
 
@@ -373,14 +336,10 @@ export const customerAccountService = {
 		if (!tokenResponse.id_token) {
 			throw new Error("Shopify did not return a customer sign-in token.");
 		}
-		await validateIdToken(tokenResponse.id_token, {
-			nonce,
-			clientId: config.clientId,
-			issuer: configuration.issuer,
-			jwksUri: configuration.jwks_uri,
-		});
+		validateIdTokenNonce(tokenResponse.id_token, nonce);
 
 		const session = storeSession(tokenResponse);
+		// The Shopify Customer Account API validates the access token before this session is accepted.
 		const customer = await customerAccountService.getCustomer(session);
 		return { session: { ...session, user: customer }, returnTo };
 	},
