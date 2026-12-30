@@ -991,7 +991,7 @@ function OrderDetailedCard({
 					</button>
 
 					<a
-						href={`https://wa.me/919999999999?text=${encodeURIComponent(
+						href={`https://wa.me/919105428549?text=${encodeURIComponent(
 							`Hello Avyora Team, I have a question regarding my order ${displayId}`
 						)}`}
 						target="_blank"
