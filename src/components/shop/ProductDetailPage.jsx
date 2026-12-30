@@ -20,9 +20,10 @@ import {
 	ShieldAlert
 } from "lucide-react";
 import { formatSpec } from "../../data/products";
-import { useProducts } from "../../context/ProductContext";
+import { normalizeProduct, useProducts } from "../../context/ProductContext";
 import { useCart } from "../../context/useCart";
 import { formatCurrency } from "../../utils/formatCurrency";
+import { productService } from "../../services/shopify/productService";
 
 function getVariantForPack(product, packCount) {
 	const availableVariants = (product?.variants || []).filter(
@@ -543,9 +544,22 @@ export default function ProductDetailPage() {
 		isUpdating,
 		cartError,
 	} = useCart();
-	const { getProduct, products, loading: productsLoading } = useProducts();
+	const { getProduct, loading: productsLoading } = useProducts();
 
 	const product = getProduct(productId);
+	const [complementaryState, setComplementaryState] = useState({
+		productId: null,
+		products: [],
+		loading: false,
+		error: false,
+	});
+	const activeComplementaryState =
+		complementaryState.productId === product?.shopifyId
+			? complementaryState
+			: null;
+	const complementaryLoading =
+		Boolean(product?.shopifyId) &&
+		(!activeComplementaryState || activeComplementaryState.loading);
 
 	// Interaction States
 	const [quantity, setQuantity] = useState(1);
@@ -663,6 +677,50 @@ export default function ProductDetailPage() {
 		}
 	}, [productId, inCartQty, isInCart]);
 
+	useEffect(() => {
+		if (!product?.shopifyId) {
+			return undefined;
+		}
+
+		let cancelled = false;
+		const currentProductId = product.shopifyId;
+		productService
+			.getComplementaryRecommendations(currentProductId)
+			.then((recommendations) => {
+				if (cancelled) return;
+				const recommendedProducts = recommendations
+					.map(normalizeProduct)
+					.filter(
+						(recommendedProduct) =>
+							recommendedProduct &&
+							recommendedProduct.shopifyId !== currentProductId &&
+							recommendedProduct.name?.trim() &&
+							recommendedProduct.imageUrl &&
+							Number.isFinite(recommendedProduct.price),
+					);
+				setComplementaryState({
+					productId: currentProductId,
+					products: recommendedProducts,
+					loading: false,
+					error: false,
+				});
+			})
+			.catch((error) => {
+				if (cancelled) return;
+				console.error("Shopify complementary recommendations failed:", error);
+				setComplementaryState({
+					productId: currentProductId,
+					products: [],
+					loading: false,
+					error: true,
+				});
+			});
+
+		return () => {
+			cancelled = true;
+		};
+	}, [product?.shopifyId]);
+
 	if (!product && productsLoading) {
 		return (
 			<div className="min-h-[70vh] bg-white py-24 px-4 flex items-center justify-center">
@@ -767,10 +825,6 @@ export default function ProductDetailPage() {
 	};
 
 	const herbs = HERBAL_SPOTLIGHTS[product.id] || HERBAL_SPOTLIGHTS["default"];
-	const relatedProducts = products
-		.filter((p) => p.id !== product?.id && p.slug !== product?.slug && p._id !== product?._id)
-		.slice(0, 4);
-
 	const defaultFaqs = [
 		{
 			q: `How soon can I expect results from ${product.name}?`,
@@ -1730,37 +1784,80 @@ export default function ProductDetailPage() {
 					</div>
 
 					<div className="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
-						{relatedProducts.map((rel) => (
-							<Link
-								key={rel.id || rel.slug}
-								to={`/product/${rel.slug || rel.id}`}
-								className="group flex flex-col overflow-hidden rounded-2xl border border-ink/10 bg-white transition-all duration-300 hover:border-orange-400 hover:shadow-lg hover:shadow-orange-900/5"
-							>
-								<div className="aspect-[4/5] w-full overflow-hidden bg-[#fafafa] relative">
-									<img
-										src={rel.imageUrl?.startsWith("http") || rel.imageUrl?.startsWith("/") ? rel.imageUrl : `/${rel.imageUrl || "4.jpg"}`}
-										alt={rel.name}
-										className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
-									/>
-									<span className="absolute top-2.5 left-2.5 text-[9px] font-semibold uppercase tracking-wider text-orange-900 bg-orange-100/90 border border-orange-200 px-2 py-0.5 rounded-full shadow-xs">
-										{rel.category}
-									</span>
-								</div>
-								<div className="p-4 space-y-1">
-									<h4 className="text-sm font-semibold text-ink group-hover:text-orange-600 transition-colors truncate">
-										{rel.name}
-									</h4>
-									<div className="flex items-center justify-between pt-1">
-										<span className="text-xs font-bold text-ink">
-											₹{rel.price?.toFixed(0)}
-										</span>
-										<span className="text-[11px] text-orange-600 font-medium group-hover:underline">
-											Explore &rarr;
-										</span>
-									</div>
-								</div>
-							</Link>
-						))}
+						{complementaryLoading ? (
+							<p className="col-span-full py-8 text-center text-sm text-ink/50" role="status">
+								Loading complementary formulations...
+							</p>
+						) : activeComplementaryState?.products.length ? (
+							activeComplementaryState.products.map((rel) => {
+								const discountPercent = getDiscountPercent({
+									price: rel.price,
+									compareAtPrice: rel.originalPrice,
+								});
+								return (
+									<Link
+										key={rel.shopifyId || rel.id || rel.slug}
+										to={`/product/${rel.slug || rel.id}`}
+										className="group flex flex-col overflow-hidden rounded-2xl border border-ink/10 bg-white transition-all duration-300 hover:border-orange-400 hover:shadow-lg hover:shadow-orange-900/5"
+									>
+										<div className="aspect-[4/5] w-full overflow-hidden bg-[#fafafa] relative">
+											<img
+												src={rel.imageUrl}
+												alt={rel.name}
+												className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
+											/>
+											<span className="absolute top-2.5 left-2.5 text-[9px] font-semibold uppercase tracking-wider text-orange-900 bg-orange-100/90 border border-orange-200 px-2 py-0.5 rounded-full shadow-xs">
+												{rel.category}
+											</span>
+											{discountPercent > 0 ? (
+												<span className="absolute top-2.5 right-2.5 rounded-full bg-orange-600 px-2 py-0.5 text-[9px] font-semibold text-white">
+													-{discountPercent}%
+												</span>
+											) : !rel.availableForSale ? (
+												<span className="absolute top-2.5 right-2.5 rounded-full border border-ink/10 bg-white/90 px-2 py-0.5 text-[9px] font-semibold text-ink/60">
+													Sold out
+												</span>
+											) : null}
+										</div>
+										<div className="p-4 space-y-1">
+											<h4 className="text-sm font-semibold text-ink group-hover:text-orange-600 transition-colors truncate">
+												{rel.name}
+											</h4>
+											<div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
+												<span className="text-xs font-bold text-ink">
+													{formatCurrency(rel.price, rel.currencyCode)}
+												</span>
+												{rel.originalPrice > rel.price && (
+													<span className="text-[11px] text-ink/40 line-through">
+														{formatCurrency(rel.originalPrice, rel.currencyCode)}
+													</span>
+												)}
+											</div>
+											<div className="flex items-center justify-between pt-1">
+												<span
+													className={`text-[10px] font-medium ${
+														rel.availableForSale
+															? "text-emerald-700"
+															: "text-ink/50"
+													}`}
+												>
+													{rel.availableForSale ? "Available" : "Sold out"}
+												</span>
+												<span className="text-[11px] text-orange-600 font-medium group-hover:underline">
+													Explore &rarr;
+												</span>
+											</div>
+										</div>
+									</Link>
+								);
+							})
+						) : (
+							<p className="col-span-full py-8 text-center text-sm text-ink/50" role="status">
+								{activeComplementaryState?.error
+									? "Complementary formulations are temporarily unavailable."
+									: "No complementary formulations are available for this product yet."}
+							</p>
+						)}
 					</div>
 				</div>
 			</div>

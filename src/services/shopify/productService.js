@@ -107,6 +107,34 @@ const PRODUCT_VARIANTS_QUERY = `#graphql
 		}
 	}`;
 
+const COMPLEMENTARY_RECOMMENDATIONS_QUERY = `#graphql
+	query StorefrontComplementaryRecommendations($productId: ID!) {
+		productRecommendations(productId: $productId, intent: COMPLEMENTARY) {
+			id
+			handle
+			title
+			productType
+			vendor
+			tags
+			availableForSale
+			featuredImage {
+				url
+				altText
+			}
+			variants(first: 20) {
+				nodes {
+					id
+					title
+					sku
+					availableForSale
+					price { amount currencyCode }
+					compareAtPrice { amount currencyCode }
+					selectedOptions { name value }
+				}
+			}
+		}
+	}`;
+
 async function fetchAllPages(query, field, first = 100) {
 	const nodes = [];
 	let after = null;
@@ -149,6 +177,7 @@ let productsRequest;
 let collectionsRequest;
 let productsLoadedAt = 0;
 let collectionsLoadedAt = 0;
+const recommendationRequests = new Map();
 const CACHE_DURATION_MS = 60 * 1000;
 
 export const productService = {
@@ -177,6 +206,37 @@ export const productService = {
 	getProductByHandle: async (handle) => {
 		const products = await productService.getProducts();
 		return products.find((product) => product.handle === handle) || null;
+	},
+
+	getComplementaryRecommendations: async (productId) => {
+		if (!productId) return [];
+
+		const cached = recommendationRequests.get(productId);
+		if (
+			cached &&
+			(!cached.loadedAt || Date.now() - cached.loadedAt < CACHE_DURATION_MS)
+		) {
+			return cached.promise;
+		}
+
+		const request = { promise: null, loadedAt: 0 };
+		request.promise = shopifyRequest(COMPLEMENTARY_RECOMMENDATIONS_QUERY, {
+			productId,
+		})
+			.then((data) => {
+				request.loadedAt = Date.now();
+				return Array.isArray(data.productRecommendations)
+					? data.productRecommendations
+					: [];
+			})
+			.catch((error) => {
+				if (recommendationRequests.get(productId) === request) {
+					recommendationRequests.delete(productId);
+				}
+				throw error;
+			});
+		recommendationRequests.set(productId, request);
+		return request.promise;
 	},
 
 	getCollections: async ({ force = false } = {}) => {
