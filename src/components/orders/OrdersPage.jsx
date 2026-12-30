@@ -757,7 +757,7 @@ export default function OrdersPage() {
 											Need to update your delivery address or contact our Ayurvedic practitioner? Reach out on WhatsApp directly.
 										</p>
 										<a
-											href="https://wa.me/919999999999?text=Hello%20Avyora%20Team%2C%20I%20need%20help%20with%20my%20order"
+											href="https://wa.me/919105428549?text=Hello%20Avyora%20Team%2C%20I%20need%20help%20with%20my%20order"
 											target="_blank"
 											rel="noopener noreferrer"
 											className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition-colors"
